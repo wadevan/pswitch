@@ -12,6 +12,9 @@ pub enum PswitchError {
         source: toml::de::Error,
     },
 
+    #[error("Failed to serialize config: {0}")]
+    ConfigSerializeError(#[from] toml::ser::Error),
+
     #[error("Provider \"{0}\" not found. Run `pswitch list` to see available providers.")]
     ProviderNotFound(String),
 

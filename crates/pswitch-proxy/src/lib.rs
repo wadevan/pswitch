@@ -1,4 +1,5 @@
 pub mod router;
+pub mod watcher;
 
 use pswitch_core::{AppConfig, BindingsConfig, ProvidersConfig};
 

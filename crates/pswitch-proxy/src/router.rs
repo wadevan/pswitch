@@ -1,6 +1,3 @@
-use std::convert::Infallible;
-use std::sync::Arc;
-
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
@@ -13,14 +10,21 @@ use hyper_util::rt::TokioExecutor;
 use pswitch_core::provider::AuthType;
 use pswitch_core::ProvidersConfig;
 
-use crate::ProxyState;
+use crate::SharedState;
+
+/// Error type used for boxed response bodies.
+/// Using `String` allows both infallible bodies (Full<Bytes>) and streaming
+/// bodies (from the upstream hyper response) to coexist under the same type.
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Full-body type used for response construction.
-type BoxedBody = BoxBody<Bytes, Infallible>;
+type BoxedBody = BoxBody<Bytes, BoxError>;
 
-/// Wrap a `Full<Bytes>` body into a `BoxBody<Bytes, Infallible>`.
+/// Wrap a `Full<Bytes>` body into a `BoxBody<Bytes, BoxError>`.
 fn full_body(bytes: Bytes) -> BoxedBody {
-    Full::new(bytes).boxed()
+    Full::new(bytes)
+        .map_err(|e| match e {})
+        .boxed()
 }
 
 /// Handle a single incoming HTTP request.
@@ -32,53 +36,64 @@ fn full_body(bytes: Bytes) -> BoxedBody {
 /// 5. Forwards the request and streams the response back.
 pub async fn handle_request(
     req: Request<Incoming>,
-    state: &Arc<ProxyState>,
+    state: &SharedState,
     port: u16,
 ) -> Result<Response<BoxedBody>, hyper::Error> {
-    // -- health check --------------------------------------------------------
-    if req.uri().path() == "/pswitch-health" {
-        let provider_name = state
-            .bindings
-            .by_port(port)
-            .map(|(_, b)| b.provider.as_str())
-            .unwrap_or("unknown");
+    // -- lock state, extract what we need, release ---------------------------
+    let binding_info;
+    let provider;
+    {
+        let guard = state.lock().unwrap_or_else(|e| e.into_inner());
 
-        let body = serde_json::json!({
-            "status": "ok",
-            "provider": provider_name,
-            "port": port,
-        });
-        let body = serde_json::to_string(&body).unwrap_or_default();
-        return Ok(Response::builder()
-            .status(200)
-            .header("content-type", "application/json")
-            .body(full_body(Bytes::from(body)))
-            .expect("building health response"));
+        // -- health check (fast path) ---------------------------------------
+        if req.uri().path() == "/pswitch-health" {
+            let provider_name = guard
+                .bindings
+                .by_port(port)
+                .map(|(_, b)| b.provider.as_str())
+                .unwrap_or("unknown")
+                .to_string();
+
+            let body = serde_json::json!({
+                "status": "ok",
+                "provider": provider_name,
+                "port": port,
+            });
+            let body = serde_json::to_string(&body).unwrap_or_default();
+            return Ok(Response::builder()
+                .status(200)
+                .header("content-type", "application/json")
+                .body(full_body(Bytes::from(body)))
+                .expect("building health response"));
+        }
+
+        // -- resolve binding by port -----------------------------------------
+        binding_info = match guard.bindings.by_port(port) {
+            Some((dir, b)) => Some((dir.clone(), b.clone())),
+            None => {
+                return Ok(error_response(
+                    502,
+                    "no binding found for port",
+                ));
+            }
+        };
+        let provider_name = binding_info.as_ref().unwrap().1.provider.clone();
+
+        // -- resolve provider ------------------------------------------------
+        provider = match guard.providers.get(&provider_name) {
+            Ok(p) => Some(p.clone()),
+            Err(_) => {
+                return Ok(error_response(
+                    502,
+                    &format!("provider \"{}\" not found", provider_name),
+                ));
+            }
+        };
     }
 
-    // -- resolve binding by port ---------------------------------------------
-    let binding = match state.bindings.by_port(port) {
-        Some((dir, b)) => (dir.clone(), b.clone()),
-        None => {
-            return Ok(error_response(
-                502,
-                "no binding found for port",
-            ));
-        }
-    };
-    let (dir, binding) = binding;
+    let (dir, binding) = binding_info.unwrap();
     let provider_name = &binding.provider;
-
-    // -- resolve provider ----------------------------------------------------
-    let provider = match state.providers.get(provider_name) {
-        Ok(p) => p.clone(),
-        Err(_) => {
-            return Ok(error_response(
-                502,
-                &format!("provider \"{}\" not found", provider_name),
-            ));
-        }
-    };
+    let provider = provider.unwrap();
 
     // -- build upstream URL --------------------------------------------------
     let base_url = provider.base_url.trim_end_matches('/').to_string();
@@ -180,13 +195,11 @@ pub async fn handle_request(
     // -- stream response back ------------------------------------------------
     let (up_parts, up_body) = resp.into_parts();
 
-    let body_bytes: Bytes = match up_body.collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(e) => {
-            tracing::error!(port, error = %e, "failed to read upstream response body");
-            return Err(e);
-        }
-    };
+    // Stream the response body directly to the client without buffering.
+    // The upstream body is already a streaming Body — we box it as-is.
+    let streamed_body: BoxedBody = up_body
+        .map_err(|e| -> BoxError { Box::new(e) })
+        .boxed();
 
     let mut response = Response::builder().status(up_parts.status);
     let response_headers = response.headers_mut().expect("response builder headers");
@@ -195,7 +208,7 @@ pub async fn handle_request(
     }
 
     Ok(response
-        .body(full_body(body_bytes))
+        .body(streamed_body)
         .expect("building proxy response"))
 }
 

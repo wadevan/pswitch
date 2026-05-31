@@ -16,11 +16,11 @@ async fn run_inner(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if command.is_empty() {
         // Fall through to env_cmd behavior
-        super::env_cmd::run(dir, provider_name);
+        super::env_cmd::run(dir, provider_name).await;
         return Ok(());
     }
 
-    let (provider, tool, port) = resolve_provider_and_port(dir, provider_name)?;
+    let (provider, tool, port) = resolve_provider_and_port(dir, provider_name).await?;
 
     let env_vars = generate_env_vars(&tool, &provider, port);
 
@@ -38,7 +38,7 @@ async fn run_inner(
     std::process::exit(status.code().unwrap_or(1));
 }
 
-pub(crate) fn resolve_provider_and_port(
+pub(crate) async fn resolve_provider_and_port(
     dir: Option<PathBuf>,
     provider_name: Option<String>,
 ) -> Result<(pswitch_core::Provider, pswitch_core::Tool, u16), Box<dyn std::error::Error>> {
@@ -64,10 +64,25 @@ pub(crate) fn resolve_provider_and_port(
         let provider_name = binding.provider.clone();
         let tool = binding.tool.clone();
 
-        let port = binding.port.ok_or_else(|| {
-            "No port assigned to this binding. Start the daemon with `pswitch start` first."
-                .to_string()
-        })?;
+        // If port is None, try auto-starting the daemon
+        let port = match binding.port {
+            Some(p) => p,
+            None => {
+                auto_start_daemon().await?;
+                // Re-load bindings after daemon start
+                let bindings = BindingsConfig::load()?;
+                let binding = bindings.get(&canonical).ok_or_else(|| {
+                    format!(
+                        "No binding found for {} after daemon start.",
+                        canonical.display()
+                    )
+                })?;
+                binding.port.ok_or_else(|| {
+                    "Daemon started but no port assigned. Try `pswitch start` manually."
+                        .to_string()
+                })?
+            }
+        };
 
         let provider = providers_config.get(&provider_name)?.clone();
         return Ok((provider, tool, port));
@@ -81,14 +96,42 @@ pub(crate) fn resolve_provider_and_port(
 
     if let Some(binding) = bindings.get(&canonical) {
         if binding.provider == provider_name {
-            let port = binding.port.ok_or_else(|| {
-                "No port assigned to this binding. Start the daemon with `pswitch start` first."
-                    .to_string()
-            })?;
+            let port = binding.port;
+            // If port is None, try auto-starting the daemon
+            let port = match port {
+                Some(p) => p,
+                None => {
+                    auto_start_daemon().await?;
+                    // Re-load bindings after daemon start
+                    let bindings = BindingsConfig::load()?;
+                    let binding = bindings.get(&canonical).ok_or_else(|| {
+                        format!(
+                            "No binding found for {} after daemon start.",
+                            canonical.display()
+                        )
+                    })?;
+                    binding.port.ok_or_else(|| {
+                        "Daemon started but no port assigned. Try `pswitch start` manually."
+                            .to_string()
+                    })?
+                }
+            };
             let provider = providers_config.get(&provider_name)?.clone();
             return Ok((provider, binding.tool.clone(), port));
         }
     }
 
     Err("No binding found for the current directory with the specified provider. Run `pswitch bind <provider>` first or start the daemon.".into())
+}
+
+/// Attempt to start the pswitch daemon in the background.
+///
+/// If the daemon is already running this is a no-op (the start command itself
+/// checks and returns early).
+async fn auto_start_daemon() -> Result<(), Box<dyn std::error::Error>> {
+    eprintln!("No port assigned — auto-starting pswitch daemon...");
+    super::start::run(false).await;
+    // Give the daemon a moment to bind ports and write the PID file.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    Ok(())
 }

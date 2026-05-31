@@ -5,14 +5,14 @@
 //! mock server.
 
 use std::convert::Infallible;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use pswitch_core::provider::{AuthType, Provider, ProviderType, ProvidersConfig};
 use pswitch_core::{AppConfig, Binding, BindingsConfig, Tool};
-use pswitch_proxy::ProxyState;
+use pswitch_proxy::{ProxyState, SharedState};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -28,7 +28,7 @@ fn boxed_body(data: impl Into<Bytes>) -> BoxBody<Bytes, Infallible> {
 
 /// Build a `ProxyState` with a single provider and a single binding for the
 /// given port.
-fn make_state_with_provider(port: u16, provider: Provider) -> Arc<ProxyState> {
+fn make_state_with_provider(port: u16, provider: Provider) -> SharedState {
     let mut providers = ProvidersConfig::default();
     providers
         .add("test-provider".to_string(), provider)
@@ -44,15 +44,15 @@ fn make_state_with_provider(port: u16, provider: Provider) -> Arc<ProxyState> {
         },
     );
 
-    Arc::new(ProxyState {
+    Arc::new(Mutex::new(ProxyState {
         providers,
         bindings,
         config: AppConfig::default(),
-    })
+    }))
 }
 
 /// Build a `ProxyState` where the binding points to a nonexistent provider.
-fn make_state_with_missing_provider(port: u16) -> Arc<ProxyState> {
+fn make_state_with_missing_provider(port: u16) -> SharedState {
     let providers = ProvidersConfig::default(); // empty — no providers
 
     let mut bindings = BindingsConfig::default();
@@ -65,11 +65,11 @@ fn make_state_with_missing_provider(port: u16) -> Arc<ProxyState> {
         },
     );
 
-    Arc::new(ProxyState {
+    Arc::new(Mutex::new(ProxyState {
         providers,
         bindings,
         config: AppConfig::default(),
-    })
+    }))
 }
 
 fn sample_bearer_provider(base_url: &str) -> Provider {

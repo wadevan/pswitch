@@ -1,11 +1,11 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
 use pswitch_core::{AppConfig, BindingsConfig, PortAllocator, ProvidersConfig, daemon};
-use pswitch_proxy::{ProxyState, router};
+use pswitch_proxy::{ProxyState, SharedState, router, watcher};
 
 /// Daemon entrypoint for the pswitch reverse proxy.
 ///
@@ -58,30 +58,46 @@ async fn main() {
     tracing::info!(pid = std::process::id(), "pswitch proxy daemon started");
 
     // -- build shared state --------------------------------------------------
-    let state = Arc::new(ProxyState {
+    let state: SharedState = Arc::new(Mutex::new(ProxyState {
         providers,
         bindings,
         config,
-    });
+    }));
+
+    // -- start file watcher --------------------------------------------------
+    match watcher::start_watcher() {
+        Ok(_watcher) => {
+            // _watcher must stay alive for the duration of the process; dropping
+            // it would stop watching. We intentionally leak it so it never gets
+            // dropped (graceful shutdown terminates the process anyway).
+            std::mem::forget(_watcher);
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "failed to start config file watcher; hot-reload disabled");
+        }
+    }
 
     // -- spawn listeners -----------------------------------------------------
     let mut handles = Vec::new();
 
-    for (dir, binding) in state.bindings.all() {
-        let port = match binding.port {
-            Some(p) => p,
-            None => continue,
-        };
+    {
+        let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        for (dir, binding) in guard.bindings.all() {
+            let port = match binding.port {
+                Some(p) => p,
+                None => continue,
+            };
 
-        let dir = dir.clone();
-        let provider = binding.provider.clone();
-        let state = Arc::clone(&state);
+            let dir = dir.clone();
+            let provider = binding.provider.clone();
+            let state = Arc::clone(&state);
 
-        let handle = tokio::spawn(async move {
-            start_proxy_listener(dir, provider, port, state).await;
-        });
+            let handle = tokio::spawn(async move {
+                start_proxy_listener(dir, provider, port, state).await;
+            });
 
-        handles.push(handle);
+            handles.push(handle);
+        }
     }
 
     if handles.is_empty() {
@@ -110,7 +126,7 @@ async fn start_proxy_listener(
     dir: String,
     provider: String,
     port: u16,
-    state: Arc<ProxyState>,
+    state: SharedState,
 ) {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let listener = match TcpListener::bind(addr).await {

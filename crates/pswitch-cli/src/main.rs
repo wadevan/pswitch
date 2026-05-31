@@ -241,7 +241,7 @@ async fn main() {
             command,
         } => commands::run_cmd::run(dir, provider, command).await,
 
-        Commands::Env { dir, provider } => commands::env_cmd::run(dir, provider),
+        Commands::Env { dir, provider } => commands::env_cmd::run(dir, provider).await,
 
         Commands::Start { foreground } => commands::start::run(foreground).await,
 

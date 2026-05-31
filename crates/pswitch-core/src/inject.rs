@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::binding::Tool;
-use crate::provider::Provider;
+use crate::provider::{AuthType, Provider};
 
 /// Generate environment variables for a given tool/provider/port combination.
 pub fn generate_env_vars(tool: &Tool, provider: &Provider, port: u16) -> HashMap<String, String> {
@@ -10,9 +10,30 @@ pub fn generate_env_vars(tool: &Tool, provider: &Provider, port: u16) -> HashMap
     match tool {
         Tool::Claude => {
             let mut vars = HashMap::new();
-            vars.insert("ANTHROPIC_BASE_URL".to_string(), base);
-            vars.insert("ANTHROPIC_API_KEY".to_string(), "pswitch".to_string());
-            vars.insert("ANTHROPIC_AUTH_TOKEN".to_string(), "pswitch".to_string());
+
+            // Check for Bedrock (AWS SigV4) auth type
+            let is_bedrock = provider
+                .auth_type
+                .as_ref()
+                .map_or(false, |at| at == &AuthType::AwsSigv4);
+
+            if is_bedrock {
+                vars.insert("CLAUDE_CODE_USE_BEDROCK".to_string(), "1".to_string());
+                vars.insert("ANTHROPIC_BASE_URL".to_string(), base);
+                vars.insert(
+                    "AWS_PROFILE".to_string(),
+                    provider.aws_profile.clone().unwrap_or_default(),
+                );
+                vars.insert(
+                    "AWS_REGION".to_string(),
+                    provider.aws_region.clone().unwrap_or_default(),
+                );
+            } else {
+                vars.insert("ANTHROPIC_BASE_URL".to_string(), base);
+                vars.insert("ANTHROPIC_API_KEY".to_string(), "pswitch".to_string());
+                vars.insert("ANTHROPIC_AUTH_TOKEN".to_string(), "pswitch".to_string());
+            }
+
             if let Some(ref model) = provider.default_model {
                 vars.insert("ANTHROPIC_MODEL".to_string(), model.clone());
             }
@@ -115,5 +136,56 @@ mod tests {
             output,
             "export A_VAR=\"world\"\nexport B_VAR=\"hello\"\nexport C_VAR=\"test\""
         );
+    }
+
+    #[test]
+    fn claude_bedrock_env_vars() {
+        let provider = Provider {
+            provider_type: ProviderType::Anthropic,
+            base_url: "https://bedrock-runtime.us-east-1.amazonaws.com".to_string(),
+            api_key: None,
+            api_key_env: None,
+            auth_type: Some(AuthType::AwsSigv4),
+            default_model: Some("anthropic.claude-sonnet-4-20250514-v1:0".to_string()),
+            headers: None,
+            aws_profile: Some("my-profile".to_string()),
+            aws_region: Some("us-east-1".to_string()),
+        };
+        let vars = generate_env_vars(&Tool::Claude, &provider, 18004);
+
+        assert_eq!(vars.get("CLAUDE_CODE_USE_BEDROCK").unwrap(), "1");
+        assert_eq!(vars.get("ANTHROPIC_BASE_URL").unwrap(), "http://127.0.0.1:18004");
+        assert_eq!(vars.get("AWS_PROFILE").unwrap(), "my-profile");
+        assert_eq!(vars.get("AWS_REGION").unwrap(), "us-east-1");
+        assert_eq!(
+            vars.get("ANTHROPIC_MODEL").unwrap(),
+            "anthropic.claude-sonnet-4-20250514-v1:0"
+        );
+        // Bedrock mode should NOT set API key vars
+        assert!(vars.get("ANTHROPIC_API_KEY").is_none());
+        assert!(vars.get("ANTHROPIC_AUTH_TOKEN").is_none());
+        assert_eq!(vars.len(), 5);
+    }
+
+    #[test]
+    fn claude_bedrock_no_aws_fields() {
+        let provider = Provider {
+            provider_type: ProviderType::Anthropic,
+            base_url: "https://bedrock-runtime.us-east-1.amazonaws.com".to_string(),
+            api_key: None,
+            api_key_env: None,
+            auth_type: Some(AuthType::AwsSigv4),
+            default_model: None,
+            headers: None,
+            aws_profile: None,
+            aws_region: None,
+        };
+        let vars = generate_env_vars(&Tool::Claude, &provider, 18005);
+
+        assert_eq!(vars.get("CLAUDE_CODE_USE_BEDROCK").unwrap(), "1");
+        // Falls back to empty string when profile/region are not set
+        assert_eq!(vars.get("AWS_PROFILE").unwrap(), "");
+        assert_eq!(vars.get("AWS_REGION").unwrap(), "");
+        assert_eq!(vars.len(), 4);
     }
 }

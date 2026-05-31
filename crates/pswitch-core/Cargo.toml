@@ -1,0 +1,17 @@
+[package]
+name = "pswitch-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+toml = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+thiserror = "2"
+nix = { workspace = true, features = ["process", "signal"] }
+
+[dev-dependencies]
+tempfile = "3"

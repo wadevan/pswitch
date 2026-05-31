@@ -1,0 +1,5 @@
+{
+  "name": "pswitch-monorepo",
+  "private": true,
+  "workspaces": ["npm"]
+}

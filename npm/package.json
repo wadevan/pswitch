@@ -1,0 +1,17 @@
+{
+  "name": "pswitch",
+  "version": "0.1.0",
+  "description": "Provider switch tool for Claude Code, Codex, and OpenAI-compatible CLI tools",
+  "bin": { "pswitch": "./bin/pswitch.js" },
+  "files": ["bin/"],
+  "optionalDependencies": {
+    "pswitch-darwin-arm64": "0.1.0",
+    "pswitch-darwin-x64": "0.1.0",
+    "pswitch-linux-arm64": "0.1.0",
+    "pswitch-linux-x64": "0.1.0",
+    "pswitch-win32-x64": "0.1.0",
+    "pswitch-win32-arm64": "0.1.0"
+  },
+  "keywords": ["claude-code", "codex", "provider", "switch", "proxy", "cli"],
+  "license": "MIT"
+}

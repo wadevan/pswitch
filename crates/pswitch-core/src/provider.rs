@@ -49,6 +49,8 @@ pub struct Provider {
     pub aws_profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aws_region: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_map: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,6 +182,7 @@ mod tests {
             headers: None,
             aws_profile: None,
             aws_region: None,
+            model_map: None,
         }
     }
 
@@ -232,6 +235,7 @@ mod tests {
             headers: None,
             aws_profile: None,
             aws_region: None,
+            model_map: None,
         };
         std::env::set_var("PSWITCH_TEST_KEY_VAR", "env-value-123");
         let key = ProvidersConfig::resolve_api_key(&p);
@@ -251,6 +255,7 @@ mod tests {
             headers: None,
             aws_profile: None,
             aws_region: None,
+            model_map: None,
         };
         assert!(ProvidersConfig::resolve_api_key(&p).is_none());
     }
@@ -277,5 +282,58 @@ mod tests {
         let cfg = ProvidersConfig::load_from(&path).unwrap();
         assert!(cfg.providers.is_empty());
         assert!(cfg.default.is_none());
+    }
+
+    #[test]
+    fn model_map_roundtrip() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("providers.toml");
+
+        let mut model_map = HashMap::new();
+        model_map.insert("claude-sonnet-4-6".to_string(), "deepseek-chat".to_string());
+        model_map.insert("claude-opus-4-8".to_string(), "deepseek-reasoner".to_string());
+
+        let provider = Provider {
+            provider_type: ProviderType::Anthropic,
+            base_url: "https://api.deepseek.com/anthropic".to_string(),
+            api_key: Some("sk-xxx".to_string()),
+            api_key_env: None,
+            auth_type: None,
+            default_model: None,
+            headers: None,
+            aws_profile: None,
+            aws_region: None,
+            model_map: Some(model_map),
+        };
+
+        let mut cfg = ProvidersConfig::default();
+        cfg.add("deepseek".to_string(), provider).unwrap();
+        cfg.save_to(&path).unwrap();
+
+        let loaded = ProvidersConfig::load_from(&path).unwrap();
+        let p = loaded.get("deepseek").unwrap();
+        let map = p.model_map.as_ref().unwrap();
+        assert_eq!(map.get("claude-sonnet-4-6").unwrap(), "deepseek-chat");
+        assert_eq!(map.get("claude-opus-4-8").unwrap(), "deepseek-reasoner");
+        assert_eq!(map.len(), 2);
+    }
+
+    #[test]
+    fn model_map_none_not_serialized() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("providers.toml");
+
+        let mut cfg = ProvidersConfig::default();
+        cfg.add("minimal".to_string(), sample_provider()).unwrap();
+        cfg.save_to(&path).unwrap();
+
+        // Read raw TOML and confirm model_map is absent
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("model_map"));
+
+        // Load back and confirm it deserializes as None
+        let loaded = ProvidersConfig::load_from(&path).unwrap();
+        let p = loaded.get("minimal").unwrap();
+        assert!(p.model_map.is_none());
     }
 }

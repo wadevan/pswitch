@@ -4,7 +4,6 @@ use hyper::body::{Bytes, Incoming};
 use hyper::Request;
 use hyper::Response;
 use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 
 use pswitch_core::provider::AuthType;
@@ -114,12 +113,36 @@ pub async fn handle_request(
 
     // -- collect incoming body -----------------------------------------------
     let (parts, body) = req.into_parts();
-    let body_bytes = match body.collect().await {
+    let raw_body_bytes = match body.collect().await {
         Ok(collected) => collected.to_bytes(),
         Err(e) => {
             tracing::error!(port, error = %e, "failed to read request body");
             return Err(e);
         }
+    };
+
+    // -- apply model mapping if configured -----------------------------------
+    let body_bytes: Bytes = if let Some(ref model_map) = provider.model_map {
+        if let Ok(mut body_json) = serde_json::from_slice::<serde_json::Value>(&raw_body_bytes) {
+            if let Some(model) = body_json.get("model").and_then(|m| m.as_str()) {
+                if let Some(mapped) = model_map.get(model) {
+                    tracing::debug!(original = %model, mapped = %mapped, "model mapping applied");
+                    body_json["model"] = serde_json::Value::String(mapped.to_string());
+                    match serde_json::to_vec(&body_json) {
+                        Ok(vec) => vec.into(),
+                        Err(_) => raw_body_bytes.clone(),
+                    }
+                } else {
+                    raw_body_bytes.clone()
+                }
+            } else {
+                raw_body_bytes.clone()
+            }
+        } else {
+            raw_body_bytes.clone()
+        }
+    } else {
+        raw_body_bytes.clone()
     };
 
     // -- build upstream request ----------------------------------------------
@@ -178,8 +201,9 @@ pub async fn handle_request(
     }
 
     // -- forward to upstream -------------------------------------------------
-    let client: Client<HttpConnector, BoxedBody> =
-        Client::builder(TokioExecutor::new()).build_http();
+    let https = hyper_tls::HttpsConnector::new();
+    let client: Client<hyper_tls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>, BoxedBody> =
+        Client::builder(TokioExecutor::new()).build(https);
 
     let resp = match client.request(upstream_req).await {
         Ok(resp) => resp,

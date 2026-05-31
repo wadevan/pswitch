@@ -13,6 +13,7 @@ pub fn run(
     headers: Vec<String>,
     aws_profile: Option<String>,
     aws_region: Option<String>,
+    model_map: Vec<String>,
 ) {
     if let Err(e) = run_inner(
         name,
@@ -25,6 +26,7 @@ pub fn run(
         headers,
         aws_profile,
         aws_region,
+        model_map,
     ) {
         eprintln!("Error: {e}");
         std::process::exit(1);
@@ -42,6 +44,7 @@ fn run_inner(
     headers: Vec<String>,
     aws_profile: Option<String>,
     aws_region: Option<String>,
+    model_map: Vec<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut config = ProvidersConfig::load()?;
 
@@ -67,6 +70,20 @@ fn run_inner(
         Some(AuthType::None)
     };
 
+    let parsed_model_map = if model_map.is_empty() {
+        None
+    } else {
+        let mut map = HashMap::new();
+        for m in &model_map {
+            let parts: Vec<&str> = m.splitn(2, '=').collect();
+            if parts.len() != 2 {
+                return Err(format!("Invalid model-map format: {m}. Expected Key=Value").into());
+            }
+            map.insert(parts[0].to_string(), parts[1].to_string());
+        }
+        Some(map)
+    };
+
     let provider = Provider {
         provider_type,
         base_url,
@@ -77,6 +94,7 @@ fn run_inner(
         headers: parsed_headers,
         aws_profile,
         aws_region,
+        model_map: parsed_model_map,
     };
 
     config.add(name.clone(), provider)?;

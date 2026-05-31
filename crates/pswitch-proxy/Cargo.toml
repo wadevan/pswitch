@@ -8,6 +8,7 @@ pswitch-core = { path = "../pswitch-core" }
 tokio = { version = "1", features = ["full"] }
 hyper = { version = "1", features = ["client", "server"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "server-auto"] }
+hyper-tls = { workspace = true }
 http-body-util = "0.1"
 http = "1"
 tracing = "0.1"

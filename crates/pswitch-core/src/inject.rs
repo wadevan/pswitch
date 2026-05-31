@@ -83,6 +83,7 @@ mod tests {
             headers: None,
             aws_profile: None,
             aws_region: None,
+            model_map: None,
         }
     }
 
@@ -150,6 +151,7 @@ mod tests {
             headers: None,
             aws_profile: Some("my-profile".to_string()),
             aws_region: Some("us-east-1".to_string()),
+            model_map: None,
         };
         let vars = generate_env_vars(&Tool::Claude, &provider, 18004);
 
@@ -179,6 +181,7 @@ mod tests {
             headers: None,
             aws_profile: None,
             aws_region: None,
+            model_map: None,
         };
         let vars = generate_env_vars(&Tool::Claude, &provider, 18005);
 

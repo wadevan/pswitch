@@ -83,6 +83,7 @@ fn sample_bearer_provider(base_url: &str) -> Provider {
         headers: None,
         aws_profile: None,
         aws_region: None,
+        model_map: None,
     }
 }
 
@@ -98,6 +99,7 @@ fn sample_apikey_provider(base_url: &str) -> Provider {
         headers: None,
         aws_profile: None,
         aws_region: None,
+        model_map: None,
     }
 }
 

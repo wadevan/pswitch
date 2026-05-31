@@ -76,6 +76,12 @@ enum Commands {
         /// AWS region for sigv4 auth
         #[arg(long)]
         aws_region: Option<String>,
+
+        /// Model mapping in key=value format (repeatable).
+        /// Maps source model names to target model names, e.g.
+        /// --model-map claude-sonnet-4-6=deepseek-chat
+        #[arg(long = "model-map", action = clap::ArgAction::Append)]
+        model_map: Vec<String>,
     },
 
     /// List configured providers
@@ -202,6 +208,7 @@ async fn main() {
             headers,
             aws_profile,
             aws_region,
+            model_map,
         } => commands::add::run(
             name,
             provider_type.into(),
@@ -213,6 +220,7 @@ async fn main() {
             headers,
             aws_profile,
             aws_region,
+            model_map,
         ),
 
         Commands::List { verbose } => commands::list::run(verbose),

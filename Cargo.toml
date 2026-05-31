@@ -1,0 +1,16 @@
+[workspace]
+members = [
+    "crates/pswitch-core",
+    "crates/pswitch-proxy",
+    "crates/pswitch-cli",
+]
+resolver = "2"
+
+[workspace.dependencies]
+pswitch-core = { path = "crates/pswitch-core" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

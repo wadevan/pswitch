@@ -155,10 +155,12 @@ pub async fn handle_request(
     let headers = upstream_req.headers_mut();
     for (name, value) in parts.headers.iter() {
         let name_str = name.as_str();
-        // Skip host and auth headers we will replace.
+        // Skip hop-by-hop headers and headers we will replace.
         if name_str == "host"
             || name_str == "authorization"
             || name_str == "x-api-key"
+            || name_str == "content-length"
+            || name_str == "transfer-encoding"
         {
             continue;
         }

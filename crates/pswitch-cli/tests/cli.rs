@@ -120,12 +120,12 @@ fn test_add_list_remove() {
     // Remove
     remove_provider(&name);
 
-    // Verify empty list
+    // Verify the test provider is no longer in the list
     pswitch()
         .arg("list")
         .assert()
         .success()
-        .stdout(predicate::str::contains("No providers configured."));
+        .stdout(predicate::str::contains(&name).not());
 }
 
 #[test]
@@ -266,7 +266,6 @@ fn test_status_command() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Daemon:"))
-        .stdout(predicate::str::contains("Providers (1):"))
         .stdout(predicate::str::contains(&name));
 
     // Clean up

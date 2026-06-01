@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use pswitch_core::{BindingsConfig, ProvidersConfig, generate_env_vars};
 
-pub async fn run(dir: Option<PathBuf>, provider: Option<String>, command: Vec<String>) {
-    if let Err(e) = run_inner(dir, provider, command).await {
+pub async fn run(dir: Option<PathBuf>, provider: Option<String>, model: Option<String>, command: Vec<String>) {
+    if let Err(e) = run_inner(dir, provider, model, command).await {
         eprintln!("Error: {e}");
         std::process::exit(1);
     }
@@ -12,17 +12,18 @@ pub async fn run(dir: Option<PathBuf>, provider: Option<String>, command: Vec<St
 async fn run_inner(
     dir: Option<PathBuf>,
     provider_name: Option<String>,
+    model: Option<String>,
     command: Vec<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if command.is_empty() {
         // Fall through to env_cmd behavior
-        super::env_cmd::run(dir, provider_name).await;
+        super::env_cmd::run(dir, provider_name, model).await;
         return Ok(());
     }
 
     let (provider, tool, port) = resolve_provider_and_port(dir, provider_name).await?;
 
-    let env_vars = generate_env_vars(&tool, &provider, port);
+    let env_vars = generate_env_vars(&tool, &provider, port, model.as_deref());
 
     let mut cmd = std::process::Command::new(&command[0]);
     cmd.args(&command[1..]);

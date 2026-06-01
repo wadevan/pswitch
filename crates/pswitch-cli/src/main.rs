@@ -147,6 +147,10 @@ enum Commands {
         #[arg(long)]
         provider: Option<String>,
 
+        /// Model to use (overrides provider default)
+        #[arg(long)]
+        model: Option<String>,
+
         /// Command to execute (omit to print env vars instead)
         #[arg(trailing_var_arg = true)]
         command: Vec<String>,
@@ -161,6 +165,10 @@ enum Commands {
         /// Provider to use (overrides binding)
         #[arg(long)]
         provider: Option<String>,
+
+        /// Model to use (overrides provider default)
+        #[arg(long)]
+        model: Option<String>,
     },
 
     /// Start the pswitch daemon
@@ -246,10 +254,11 @@ async fn main() {
         Commands::Run {
             dir,
             provider,
+            model,
             command,
-        } => commands::run_cmd::run(dir, provider, command).await,
+        } => commands::run_cmd::run(dir, provider, model, command).await,
 
-        Commands::Env { dir, provider } => commands::env_cmd::run(dir, provider).await,
+        Commands::Env { dir, provider, model } => commands::env_cmd::run(dir, provider, model).await,
 
         Commands::Start { foreground } => commands::start::run(foreground).await,
 

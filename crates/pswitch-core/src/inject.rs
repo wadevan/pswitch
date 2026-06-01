@@ -4,7 +4,15 @@ use crate::binding::Tool;
 use crate::provider::{AuthType, Provider};
 
 /// Generate environment variables for a given tool/provider/port combination.
-pub fn generate_env_vars(tool: &Tool, provider: &Provider, port: u16) -> HashMap<String, String> {
+///
+/// If `model_override` is provided, it takes precedence over the provider's
+/// `default_model`.
+pub fn generate_env_vars(
+    tool: &Tool,
+    provider: &Provider,
+    port: u16,
+    model_override: Option<&str>,
+) -> HashMap<String, String> {
     let base = format!("http://127.0.0.1:{port}");
 
     match tool {
@@ -34,8 +42,11 @@ pub fn generate_env_vars(tool: &Tool, provider: &Provider, port: u16) -> HashMap
                 vars.insert("ANTHROPIC_AUTH_TOKEN".to_string(), "pswitch".to_string());
             }
 
-            if let Some(ref model) = provider.default_model {
-                vars.insert("ANTHROPIC_MODEL".to_string(), model.clone());
+            let model = model_override
+                .map(|m| m.to_string())
+                .or_else(|| provider.default_model.clone());
+            if let Some(model) = model {
+                vars.insert("ANTHROPIC_MODEL".to_string(), model);
             }
             vars
         }
@@ -43,8 +54,11 @@ pub fn generate_env_vars(tool: &Tool, provider: &Provider, port: u16) -> HashMap
             let mut vars = HashMap::new();
             vars.insert("OPENAI_BASE_URL".to_string(), base);
             vars.insert("OPENAI_API_KEY".to_string(), "pswitch".to_string());
-            if let Some(ref model) = provider.default_model {
-                vars.insert("CODEX_MODEL".to_string(), model.clone());
+            let model = model_override
+                .map(|m| m.to_string())
+                .or_else(|| provider.default_model.clone());
+            if let Some(model) = model {
+                vars.insert("CODEX_MODEL".to_string(), model);
             }
             vars
         }
@@ -90,7 +104,7 @@ mod tests {
     #[test]
     fn claude_env_vars() {
         let provider = sample_provider_with_model(Some("claude-sonnet-4-20250514"));
-        let vars = generate_env_vars(&Tool::Claude, &provider, 18001);
+        let vars = generate_env_vars(&Tool::Claude, &provider, 18001, None);
         assert_eq!(vars.get("ANTHROPIC_BASE_URL").unwrap(), "http://127.0.0.1:18001");
         assert_eq!(vars.get("ANTHROPIC_API_KEY").unwrap(), "pswitch");
         assert_eq!(vars.get("ANTHROPIC_AUTH_TOKEN").unwrap(), "pswitch");
@@ -101,7 +115,7 @@ mod tests {
     #[test]
     fn claude_no_model() {
         let provider = sample_provider_with_model(None);
-        let vars = generate_env_vars(&Tool::Claude, &provider, 18001);
+        let vars = generate_env_vars(&Tool::Claude, &provider, 18001, None);
         assert!(vars.get("ANTHROPIC_MODEL").is_none());
         assert_eq!(vars.len(), 3);
     }
@@ -109,7 +123,7 @@ mod tests {
     #[test]
     fn codex_env_vars() {
         let provider = sample_provider_with_model(Some("gpt-4o"));
-        let vars = generate_env_vars(&Tool::Codex, &provider, 18002);
+        let vars = generate_env_vars(&Tool::Codex, &provider, 18002, None);
         assert_eq!(vars.get("OPENAI_BASE_URL").unwrap(), "http://127.0.0.1:18002");
         assert_eq!(vars.get("OPENAI_API_KEY").unwrap(), "pswitch");
         assert_eq!(vars.get("CODEX_MODEL").unwrap(), "gpt-4o");
@@ -119,7 +133,7 @@ mod tests {
     #[test]
     fn generic_env_vars() {
         let provider = sample_provider_with_model(Some("should-be-ignored"));
-        let vars = generate_env_vars(&Tool::Generic, &provider, 18003);
+        let vars = generate_env_vars(&Tool::Generic, &provider, 18003, None);
         assert_eq!(vars.get("OPENAI_BASE_URL").unwrap(), "http://127.0.0.1:18003");
         assert_eq!(vars.get("OPENAI_API_KEY").unwrap(), "pswitch");
         assert_eq!(vars.len(), 2);
@@ -153,7 +167,7 @@ mod tests {
             aws_region: Some("us-east-1".to_string()),
             model_map: None,
         };
-        let vars = generate_env_vars(&Tool::Claude, &provider, 18004);
+        let vars = generate_env_vars(&Tool::Claude, &provider, 18004, None);
 
         assert_eq!(vars.get("CLAUDE_CODE_USE_BEDROCK").unwrap(), "1");
         assert_eq!(vars.get("ANTHROPIC_BASE_URL").unwrap(), "http://127.0.0.1:18004");
@@ -183,12 +197,28 @@ mod tests {
             aws_region: None,
             model_map: None,
         };
-        let vars = generate_env_vars(&Tool::Claude, &provider, 18005);
+        let vars = generate_env_vars(&Tool::Claude, &provider, 18005, None);
 
         assert_eq!(vars.get("CLAUDE_CODE_USE_BEDROCK").unwrap(), "1");
         // Falls back to empty string when profile/region are not set
         assert_eq!(vars.get("AWS_PROFILE").unwrap(), "");
         assert_eq!(vars.get("AWS_REGION").unwrap(), "");
         assert_eq!(vars.len(), 4);
+    }
+
+    #[test]
+    fn claude_model_override() {
+        let provider = sample_provider_with_model(Some("claude-sonnet-4-6"));
+        // Override takes precedence over provider default_model
+        let vars = generate_env_vars(&Tool::Claude, &provider, 18001, Some("claude-opus-4-8"));
+        assert_eq!(vars.get("ANTHROPIC_MODEL").unwrap(), "claude-opus-4-8");
+    }
+
+    #[test]
+    fn codex_model_override() {
+        let provider = sample_provider_with_model(None);
+        // No default model, but override provides one
+        let vars = generate_env_vars(&Tool::Codex, &provider, 18002, Some("gpt-5.5"));
+        assert_eq!(vars.get("CODEX_MODEL").unwrap(), "gpt-5.5");
     }
 }

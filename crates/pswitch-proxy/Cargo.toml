@@ -2,6 +2,7 @@
 name = "pswitch-proxy"
 version = "0.1.0"
 edition = "2021"
+repository = "https://github.com/wadevan/pswitch"
 
 [dependencies]
 pswitch-core = { path = "../pswitch-core" }

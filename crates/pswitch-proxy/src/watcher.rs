@@ -12,18 +12,15 @@ use std::path::PathBuf;
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use pswitch_core::{BindingsConfig, ProvidersConfig};
 
-use crate::ProxyState;
+use crate::{ProxyState, SharedState};
 
 /// Start watching `~/.pswitch/` for `.toml` file changes.
 ///
-/// Returns a [`RecommendedWatcher`] that is already watching. The watcher
-/// runs on a background thread managed by the `notify` crate. When a
-/// relevant file change is detected, a log message is emitted.
-///
-/// Full integration (restarting listeners, updating bound ports) is deferred
-/// to a future task. For now this provides the foundation for detecting
-/// config changes.
-pub fn start_watcher() -> Result<RecommendedWatcher, notify::Error> {
+/// When a change is detected, the configuration is reloaded from disk into
+/// the shared `ProxyState`. The router reads from this shared state on every
+/// request, so new provider configs and binding changes take effect immediately
+/// for subsequent requests — without restarting listeners.
+pub fn start_watcher(state: SharedState) -> Result<RecommendedWatcher, notify::Error> {
     let watch_dir = pswitch_core::paths::config_dir().map_err(|e| {
         notify::Error::io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
@@ -32,14 +29,15 @@ pub fn start_watcher() -> Result<RecommendedWatcher, notify::Error> {
     })?;
 
     let mut watcher = RecommendedWatcher::new(
-        |res: Result<Event, notify::Error>| {
+        move |res: Result<Event, notify::Error>| {
             match res {
                 Ok(event) => {
                     if is_relevant_toml_change(&event) {
                         tracing::info!(
                             paths = ?event.paths,
-                            "configuration file changed"
+                            "configuration file changed, reloading"
                         );
+                        reload_config(&state);
                     }
                 }
                 Err(e) => {

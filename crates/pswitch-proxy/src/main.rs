@@ -65,7 +65,7 @@ async fn main() {
     }));
 
     // -- start file watcher --------------------------------------------------
-    match watcher::start_watcher() {
+    match watcher::start_watcher(Arc::clone(&state)) {
         Ok(_watcher) => {
             // _watcher must stay alive for the duration of the process; dropping
             // it would stop watching. We intentionally leak it so it never gets

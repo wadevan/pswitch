@@ -105,20 +105,49 @@ async fn main() {
     }
 
     // -- graceful shutdown ---------------------------------------------------
-    // Wait for SIGTERM. In a single-binary world we'd listen for a signal, but
-    // for simplicity we rely on tokio signal handling.
-    let _ = tokio::signal::ctrl_c().await;
-    tracing::info!("shutting down");
+    // Wait for SIGTERM or Ctrl+C. On Unix, also listen for SIGTERM.
+    #[cfg(unix)]
+    let mut sigterm = {
+        use tokio::signal::unix::{SignalKind, signal};
+        signal(SignalKind::terminate()).unwrap()
+    };
 
-    // Abort all listener tasks.
-    for handle in handles {
+    #[cfg(unix)]
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = sigterm.recv() => {}
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("shutting down gracefully");
+
+    // Signal all listeners to stop accepting new connections.
+    for handle in &handles {
         handle.abort();
+    }
+
+    // Wait up to 5 seconds for in-flight requests to complete.
+    let deadline = tokio::time::sleep(std::time::Duration::from_secs(5));
+    tokio::pin!(deadline);
+
+    for handle in handles {
+        tokio::select! {
+            _ = &mut deadline => {
+                tracing::warn!("graceful shutdown timed out after 5s, forcing exit");
+                break;
+            }
+            _ = handle => {
+                // Listener stopped cleanly
+            }
+        }
     }
 
     // Clean up PID file.
     if let Err(e) = daemon::remove_pid() {
         tracing::warn!(error = %e, "failed to remove PID file on shutdown");
     }
+
+    tracing::info!("shutdown complete");
 }
 
 /// Bind a TCP listener on `127.0.0.1:{port}` and serve proxy requests.
